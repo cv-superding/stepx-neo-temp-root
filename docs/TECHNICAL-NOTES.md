@@ -129,3 +129,45 @@ StepX 的 `audiohalservice.qti` 在框架软重启时因 AGM 注册失败（-114
 - 每次开机只有一次点火机会（PARKED）。
 - 冷重启后 root 消失，需重新点火。
 - 没有验证过 Android 16 以外的系统版本。
+
+## 7. 踩坑记录（2026-12-19 复测）
+
+### 7.1 StepOS AOD 频率控制器导致 `system_server` 崩溃循环
+
+冷重启后（或息屏进入 AOD 时）可能出现界面每约 15 秒重启一次，日志特征：
+
+```
+FATAL EXCEPTION IN SYSTEM PROCESS: StepOSAodFreq
+java.lang.UnsupportedOperationException
+    at android.os.BinderProxy.transactNative(Native Method)
+    at android.os.BinderProxy.transact(BinderProxy.java:601)
+    at com.android.server.display.StepOSAodFreqController.applySfRenderRate(StepOSAodFreqController.java:392)
+```
+
+此时设备没有发生内核重启（`boot_id`、`uptime` 不变），是 framework（zygote/system_server）反复重启。
+规避方法（充电时保持屏幕常亮 + 关闭 AOD）：
+
+```bash
+adb shell "settings put global stay_on_while_plugged_in 3"
+adb shell "settings put system screen_off_timeout 2147483647"
+adb shell "settings put secure doze_always_on 0"
+adb shell "settings put system aod_display_mode 0"
+adb shell "input keyevent KEYCODE_WAKEUP"
+```
+
+上述设置会持久化到设置数据库；进入桌面并保持屏幕唤醒后，进程 PID 稳定，不再重启。
+待官方修复 StepOS AOD 逻辑后可以在设置里重新打开息屏显示。
+
+### 7.2 `finish.sh` 的 `audiofix` 不能重复执行旧版
+
+旧版 `audiofix` 用 `mount | grep "$P on $VAI"` 判断是否已绑定，但 bind 后的 mount 行并不长这样；
+第二次执行时源码 `$VAI` 已经通过 bind 指向 `$P`，awk 又重定向到 `$P` → 源文件被截断为 0 字节，
+`/vendor/etc/audio/vendor_audio_interfaces.xml` 也随之变空。
+修复后的 `finish.sh`：
+
+1. 用 `/proc/1/mountinfo` 判断是否已绑定；
+2. 首次执行时把原始文件备份到 `/data/local/tmp/vai_orig.xml`；
+3. 始终从 `vai_orig.xml` 生成新补丁到临时文件，再 `mv` 替换 `vai_patched.xml`，并重新 bind。
+
+如已被旧版破坏：先 `su -c "umount /vendor/etc/audio/vendor_audio_interfaces.xml"` 恢复原始文件，
+再执行新版 `finish.sh`。

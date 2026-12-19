@@ -278,7 +278,7 @@ SHA256 校验和：
 | `ko-syms-kernelsu.txt` | `21171b4cdfe11d5035b2ddd3ff1dcab13082e7b0edb591ab9492d39391138832` |
 | `one.sh` | `214135af5668117e974fff8cebb3c55de667e755a05a561ccbcb046d042ed475` |
 | `prepko.sh` | `f5ad87cb7e6ec0e067ab0e07c0430874afa54ecee856122ea9ec2298a52fe106` |
-| `finish.sh` | `af8cd202449c5352e58c9c884eb3ca1ce1f23c6caa0a3fc6798793999ac7f113` |
+| `finish.sh` | `3c048c5cb1501d9c43b521151b1dcebd52702739c36ccab6a2897ddf6769c4d8` |
 | `fix.sh` | `aeb78c78aad3b9febf3328b1df7410438388b59f7dd58a3cd9c4e6074b29df90` |
 | `KernelSU-Next-v3.4.2.apk` | `774a5511f7034a4930e881114e202319cbdc34c5aaaa5c7c6b6d2902364e4c58` |
 | `StepXOneRoot-v1.9.3.apk` | `55e2c1ad747bf7737b26b7c01da64d516765dce52a8835b44fc1647eb9b66e0b` |
@@ -296,6 +296,8 @@ SHA256 校验和：
 | `ksud install` 报 `No such file or directory` | `ksu_ksud_path` 还是 `/data/adb/ksud`。确认 profile 和 `CVE99491_KSU_KSKUD` 都是 `/data/adb/ksud_stage` |
 | `su: not found` / `su -c id` 失败 | 模块可能已加载但 su_compat 未开，或没执行 `finish.sh`。执行 `su -c 'sh /data/local/tmp/oneroot/finish.sh'`，或检查 `/system/bin/su` |
 | 卡在开机动画 | 软重启触发了音频 HAL bug。长按电源键 10 秒强制关机，再开机 |
+| 系统界面每隔约 15 秒重启一次（`system_server` 崩溃循环，屏幕反复亮灭/黑屏） | StepOS 的息屏显示（AOD）频率控制器 bug：`StepOSAodFreqController.applySfRenderRate` 调 SurfaceFlinger 抛 `UnsupportedOperationException`。执行下面的命令关闭 AOD 并让充电时屏幕保持常亮即可停止循环：`settings put secure doze_always_on 0`、`settings put system aod_display_mode 0`、`settings put global stay_on_while_plugged_in 3`、`settings put system screen_off_timeout 2147483647`，再按电源键唤醒屏幕 |
+| 音频修复 `finish.sh` 第二次运行时把 `vai_patched.xml` 截断成 0 字节 | 旧版 `audiofix` 在 bind 后把 `$VAI`（已指向 `$P`）当输入、重定向到 `$P` 导致自截断。更新后的 `finish.sh` 会先保存 `/data/local/tmp/vai_orig.xml` 并从它生成补丁；若已损坏，先 `umount /vendor/etc/audio/vendor_audio_interfaces.xml` 恢复原始文件再重跑 `finish.sh` |
 | `adb devices` 显示 `unauthorized` | 手机上点「允许 USB 调试」；仍不行就 `adb kill-server && adb start-server` 并重新插拔 |
 | `adb devices` 为空 | 换数据线/接口；确认手机「USB 调试」已开；Windows 需装驱动 |
 

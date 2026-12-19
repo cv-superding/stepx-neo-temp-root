@@ -24,16 +24,21 @@ loaded() { grep -qE '^(kernelsu|dshtestx) ' /proc/modules 2>/dev/null; }
 # 改了这份 vendor 配置后，框架重启不再卡死（音频降级但系统能起）。会话内有效，不写分区。
 audiofix() {
   VAI=/vendor/etc/audio/vendor_audio_interfaces.xml
+  O=/data/local/tmp/vai_orig.xml
   P=/data/local/tmp/vai_patched.xml
   [ -f "$VAI" ] || { log "[audiofix] no vendor config, skip"; return; }
-  if mount 2>/dev/null | grep -q "$P on $VAI"; then log "[audiofix] already bound"; return; fi
+  if grep -q "vai_patched.xml $VAI" /proc/1/mountinfo 2>/dev/null; then log "[audiofix] already bound"; return; fi
   setenforce 0 2>/dev/null
-  awk '/<library/{name=$0}{ln=$0; if(name~/agmservice/||name~/palservice/) gsub(/mandatory="true"/,"mandatory=\"false\"",ln); print ln}' "$VAI" > "$P" 2>/dev/null
-  if [ -s "$P" ]; then
+  # 第一次运行时保存原始配置；之后都从原始文件生成，避免把 bind 后的文件当源文件而截断
+  [ -s "$O" ] || cp -f "$VAI" "$O" 2>/dev/null
+  awk '/<library/{name=$0}{ln=$0; if(name~/agmservice/||name~/palservice/) gsub(/mandatory="true"/,"mandatory=\"false\"",ln); print ln}' "$O" > "$P.tmp" 2>/dev/null
+  if [ -s "$P.tmp" ]; then
+    mv -f "$P.tmp" "$P" 2>/dev/null
     chcon u:object_r:vendor_configs_file:s0 "$P" 2>/dev/null
     umount "$VAI" 2>/dev/null
     if mount --bind "$P" "$VAI" 2>/dev/null; then log "[audiofix] soft-reboot HAL patch bound"; else log "[audiofix] bind FAILED"; fi
   else
+    rm -f "$P.tmp" 2>/dev/null
     log "[audiofix] patch gen failed"
   fi
   setenforce 1 2>/dev/null
