@@ -278,6 +278,9 @@ kit/
 ├── adsp-reset-softreboot.zip    # 可选：KernelSU 模块，修复软重启卡 logo
 ├── modules/
 │   └── adsp-reset-softreboot/   # 上面 zip 的源码
+├── extras/
+│   └── adblock_hosts/           # 可选：去广告 KernelSU 模块源码
+├── extras/adblock_hosts.zip     # 可选：去广告模块安装包
 └── README.md                    # kit 内文件说明
 ```
 
@@ -330,3 +333,21 @@ SHA256 校验和：
 本仓库同样以 **GPL-2.0** 发布（见 [`LICENSE`](LICENSE)）。二进制文件版权归各自作者所有。
 
 > ⚠️ **仅用于你本人拥有并授权的设备的安全研究与学习。** 请遵守当地法律法规。
+
+---
+
+## 10. 可选：AdBlock Hosts（去广告）模块
+
+这是本仓库附带的一个独立 KernelSU 模块（作者标记为 `DSH`，不是 root 利用的一部分），用于在系统层去广告：
+
+- `extras/adblock_hosts/hosts`：合并 anti-AD + AdAway 的 hosts，约 11.5 万条 `0.0.0.0` 规则；
+- `service.sh` / `action.sh`：把 `hosts` bind-mount 到 `/system/etc/hosts`，并对每个进程的 mount namespace 都 bind 一次；
+- `uninstall.sh`：卸载时解除所有 namespace 的 bind。
+
+安装与使用：
+
+1. KernelSU Next 管理器 → 模块 → 从本地安装 `extras/adblock_hosts.zip`；
+2. 每次「一键提权」/晚加载后，点模块的 **Action** 按钮（或执行 `su -c 'sh /data/adb/modules/adblock_hosts/action.sh'`）重新应用；
+3. 软重启/重启后由 `service.sh` 自动应用；无需重启。
+
+注意：hosts 去广告会拦截部分域名，极少数 App 可能异常；不想要时在 KernelSU 里卸载模块即可，`uninstall.sh` 会清理 bind。

@@ -1,0 +1,6 @@
+id=adblock_hosts
+name=AdBlock Hosts (late-load)
+version=v1.0
+versionCode=1
+author=DSH
+description=Bind-mounts a merged anti-ad hosts list (anti-AD + AdAway) into the global and every app mount namespace. Trigger with the module Action button after each 一键提权; no reboot needed.
