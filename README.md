@@ -182,7 +182,7 @@ UAPI=5
 adb shell "su -c 'sh /data/local/tmp/oneroot/finish.sh'"
 ```
 
-这会补装 ksud、设置 feature，并绑定音频 HAL 补丁（防止软重启卡开机动画，见 §6）。
+这会补装 ksud、设置 feature；软重启卡 logo 的修复见 §6.3（安装 ADSP 复位模块）。
 
 ### 第 5 步：验证
 
@@ -230,14 +230,23 @@ adb shell "su -c 'ls -la /data/adb/ksud /system/bin/su'"
 - 同一次开机内第二次运行会直接输出 `RESULT=NEED_REBOOT`，不会再次尝试。
 - **点火失败请冷重启手机后再试**，不要在同一次开机内反复运行。
 
-### 6.3 千万不要用「软重启」！
+### 6.3 软重启：安装 ADSP 复位模块后可用
 
-StepX 的 QTI 音频 HAL（`audiohalservice.qti`）在软重启/框架重启时会因 AGM 注册失败（-114）崩溃循环，导致系统卡在开机动画。
+StepX 的 QTI 音频 HAL（`audiohalservice.qti`）在框架重启后会因为 ADSP/AGM 状态没有复位而注册失败（`gsl_init failed error -131`），随后崩溃循环，系统卡在开机动画。此时开关机键也会失灵，只能通过 adb 冷重启恢复。
 
-- **不要**在 KernelSU 管理器里点「软重启」，不要用 `adb reboot soft` / `svc power reboot` 之类的热重启。
-- 需要重启时用**冷重启**：`adb reboot`，或长按电源键选「重启」/关机再开机。
-- 如果已经卡在开机动画：**长按电源键 10 秒以上强制断电，再开机**即可恢复。
-- 本仓库 `finish.sh` 的 `audiofix` 会在 root 成功后 bind 覆盖 `vendor_audio_interfaces.xml`（把 agmservice/palservice 改为非 mandatory），降低软重启卡死风险；但**仍然建议只做冷重启**。
+本仓库的 `kit/adsp-reset-softreboot.zip` 是 KernelSU 模块，解决这个问题：
+
+- `emulated-soft-reboot.sh`：软重启前打一个标记；
+- `post-fs-data.sh`：在 `stop` 之后、`start` 之前 stop/start ADSP（`/sys/class/remoteproc/remoteproc1`）；
+- 冷启动不会触发（没有标记），不会影响正常开机。
+
+安装：KernelSU Next 管理器 → 模块 → 从本地安装 `adsp-reset-softreboot.zip`；或用 `su -c` 把 `kit/modules/adsp-reset-softreboot/` 复制到 `/data/adb/modules/`。
+
+实测（ab36-4k，KernelSU-Next v3.4.2）连续两次软重启：`sys.boot_completed=1`、`bootanim=stopped`、`su -c id` 仍是 root、`audiohalservice.qti` 正常运行、120Hz 正常，不再卡 logo。
+
+> 旧版 `finish.sh` 里的 `audiofix`（把 agmservice/palservice 改成非 mandatory）只是让系统能起，但音频会降级（无声/无麦克风），现在默认关闭；只有在没有安装本模块、软重启确实卡死时才用 `CVE99491_AUDIOFIX=1` 作为兜底。
+>
+> 如果仍然卡在开机动画：用 `adb reboot` 冷重启（开关机键可能失灵，不要依赖它）。
 
 ### 6.4 电量与温度
 
@@ -266,6 +275,9 @@ kit/
 ├── KernelSU-Next-v3.4.2.apk     # 管理器 APK
 ├── StepXOneRoot-v1.9.3.apk      # 可选：App 一键提权壳
 ├── stepx-adapt-ab36-fixed.json  # 可选：给 App 导入的修好版适配数据
+├── adsp-reset-softreboot.zip    # 可选：KernelSU 模块，修复软重启卡 logo
+├── modules/
+│   └── adsp-reset-softreboot/   # 上面 zip 的源码
 └── README.md                    # kit 内文件说明
 ```
 
@@ -278,11 +290,12 @@ SHA256 校验和：
 | `ko-syms-kernelsu.txt` | `21171b4cdfe11d5035b2ddd3ff1dcab13082e7b0edb591ab9492d39391138832` |
 | `one.sh` | `214135af5668117e974fff8cebb3c55de667e755a05a561ccbcb046d042ed475` |
 | `prepko.sh` | `f5ad87cb7e6ec0e067ab0e07c0430874afa54ecee856122ea9ec2298a52fe106` |
-| `finish.sh` | `3c048c5cb1501d9c43b521151b1dcebd52702739c36ccab6a2897ddf6769c4d8` |
+| `finish.sh` | `966f1e51f21a3dbf49f52c5a6c1378774e588d42ec7bfb91496a6a6ea016084d` |
 | `fix.sh` | `aeb78c78aad3b9febf3328b1df7410438388b59f7dd58a3cd9c4e6074b29df90` |
 | `KernelSU-Next-v3.4.2.apk` | `774a5511f7034a4930e881114e202319cbdc34c5aaaa5c7c6b6d2902364e4c58` |
 | `StepXOneRoot-v1.9.3.apk` | `55e2c1ad747bf7737b26b7c01da64d516765dce52a8835b44fc1647eb9b66e0b` |
 | `stepx-adapt-ab36-fixed.json` | `6c128e90ee60f171b488912271664fc30e3ba3f3a0b7423877d3840e4ad5b713` |
+| `adsp-reset-softreboot.zip` | `f71f4403ebefac3bfb6638207f2f55e21097b5f470ea4b3ff750e52a6a0a4654` |
 
 ---
 
@@ -295,7 +308,7 @@ SHA256 校验和：
 | `RESULT=NEED_REBOOT` | 本次开机已经点过火。冷重启（`adb reboot`）后再试 |
 | `ksud install` 报 `No such file or directory` | `ksu_ksud_path` 还是 `/data/adb/ksud`。确认 profile 和 `CVE99491_KSU_KSKUD` 都是 `/data/adb/ksud_stage` |
 | `su: not found` / `su -c id` 失败 | 模块可能已加载但 su_compat 未开，或没执行 `finish.sh`。执行 `su -c 'sh /data/local/tmp/oneroot/finish.sh'`，或检查 `/system/bin/su` |
-| 卡在开机动画 | 软重启触发了音频 HAL bug。长按电源键 10 秒强制关机，再开机 |
+| 卡在开机动画（软重启后） | ADSP/AGM 状态未复位导致音频 HAL 崩溃循环；开关机键可能失灵。用 `adb reboot` 冷重启，并安装 §6.3 的 ADSP 复位模块 |
 | 系统界面每隔约 15 秒重启一次（`system_server` 崩溃循环，屏幕反复亮灭/黑屏） | StepOS 的息屏显示（AOD）频率控制器 bug：`StepOSAodFreqController.applySfRenderRate` 调 SurfaceFlinger 抛 `UnsupportedOperationException`。执行下面的命令关闭 AOD 并让充电时屏幕保持常亮即可停止循环：`settings put secure doze_always_on 0`、`settings put system aod_display_mode 0`、`settings put global stay_on_while_plugged_in 3`、`settings put system screen_off_timeout 2147483647`，再按电源键唤醒屏幕 |
 | 音频修复 `finish.sh` 第二次运行时把 `vai_patched.xml` 截断成 0 字节 | 旧版 `audiofix` 在 bind 后把 `$VAI`（已指向 `$P`）当输入、重定向到 `$P` 导致自截断。更新后的 `finish.sh` 会先保存 `/data/local/tmp/vai_orig.xml` 并从它生成补丁；若已损坏，先 `umount /vendor/etc/audio/vendor_audio_interfaces.xml` 恢复原始文件再重跑 `finish.sh` |
 | `adb devices` 显示 `unauthorized` | 手机上点「允许 USB 调试」；仍不行就 `adb kill-server && adb start-server` 并重新插拔 |

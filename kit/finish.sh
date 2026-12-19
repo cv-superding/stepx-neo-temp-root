@@ -49,7 +49,7 @@ KS=$D/ksud_mgr
 [ -x "$KS" ] || KS=/data/adb/ksud
 if [ ! -x "$KS" ]; then
   log "[!] 没有可用的 ksud"
-  audiofix
+  [ "${CVE99491_AUDIOFIX:-0}" = 1 ] && audiofix
   exit 0
 fi
 KO=$D/kernelsu_mgr.ko
@@ -99,7 +99,9 @@ else
   log "[-] still not loaded"
 fi
 
-# 软重启修复要在本会话生效（无论上面是否 loaded 都尽力做）
-audiofix
+# 旧版 audiofix 会让音频降级（无声音/无麦克风）。默认关闭；
+# 只有在没有安装 adsp-reset-softreboot 模块、且软重启确实卡死时才设
+# CVE99491_AUDIOFIX=1 作为兜底。
+[ "${CVE99491_AUDIOFIX:-0}" = 1 ] && audiofix
 
 log "=== end ==="
