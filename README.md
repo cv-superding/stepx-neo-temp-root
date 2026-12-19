@@ -338,7 +338,7 @@ SHA256 校验和：
 
 ## 10. 可选：AdBlock Hosts（去广告）模块
 
-这是本仓库附带的一个独立 KernelSU 模块（作者标记为 `DSH`，不是 root 利用的一部分），用于在系统层去广告：
+这是本仓库附带的一个独立 KernelSU 模块（作者 `cv-superding`，不是 root 利用的一部分），用于在系统层去广告：
 
 - `extras/adblock_hosts/hosts`：合并 anti-AD + AdAway 的 hosts，约 11.5 万条 `0.0.0.0` 规则；
 - `service.sh` / `action.sh`：把 `hosts` bind-mount 到 `/system/etc/hosts`，并对每个进程的 mount namespace 都 bind 一次；
