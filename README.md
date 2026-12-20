@@ -232,6 +232,8 @@ adb shell "su -c 'ls -la /data/adb/ksud /system/bin/su'"
 
 ### 6.3 不要用软重启（会卡 logo 且无声）
 
+> 注意：以上结论只针对 **StepX Neo 的 QTI 音频 HAL**（`audio_pkt` / `gpr-lite`）。vivo Pad5 等 MTK 机型在临时 root 下软重启实测正常：`boot_id` 不变、KernelSU 仍在、音频 HAL 正常，不要把这个问题泛化到所有临时 root 机型。
+
 StepX 的 QTI 音频 HAL（`audiohalservice.qti`）**无法在框架重启后重新初始化**：
 `ksud soft-reboot` 的 `stop`/`start` 会让音频 HAL 重新启动，但 ADSP/AGM 状态没有真正复位，`gsl_init` 失败（-131），HAL 崩溃循环，系统卡在开机动画；开关机键也可能失灵，只能 `adb reboot` 冷重启。
 

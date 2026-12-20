@@ -194,3 +194,5 @@ adb shell "input keyevent KEYCODE_WAKEUP"
 - 不要使用 KernelSU 的「软重启」/`ksud soft-reboot`。
 - 已卡 logo：用 `adb reboot` 冷重启（开关机键可能失灵）。
 - 旧 `audiofix` 只让系统能起，音频会降级，默认关闭。
+
+> 补充：本问题只针对 StepX Neo 的 QTI `audio_pkt`/`gpr-lite`。vivo Pad5（MTK）临时 root 软重启实测正常，说明临时 root 本身不导致软重启无声；不要泛化结论。
