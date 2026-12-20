@@ -1,6 +1,0 @@
-id=adsp-reset-softreboot
-name=ADSP reset on soft reboot
-version=1.0
-versionCode=1
-author=cv-superding
-description=Reset ADSP before starting services during KernelSU soft reboot so QTI audio HAL can register AGM again.

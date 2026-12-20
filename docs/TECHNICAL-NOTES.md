@@ -172,48 +172,25 @@ adb shell "input keyevent KEYCODE_WAKEUP"
 如已被旧版破坏：先 `su -c "umount /vendor/etc/audio/vendor_audio_interfaces.xml"` 恢复原始文件，
 再执行新版 `finish.sh`。
 
-## 8. 软重启修复：ADSP 复位模块（2026-12-20）
+## 8. 软重启不可用（2026-12-20 复测）
 
 ### 8.1 现象
 
-在 KernelSU Next 里点「软重启」（或执行 `ksud soft-reboot`）后，系统卡在开机 logo，开关机键失灵；只能 `adb reboot` 冷重启恢复。恢复后 root 丢失（冷启动不加载 LKM）。
+在 KernelSU Next 里点「软重启」（或 `ksud soft-reboot`）后，系统卡在开机 logo，开关机键失灵；只能 `adb reboot` 冷重启恢复。恢复后 root 丢失。
 
 ### 8.2 根因
 
-`ksud soft-reboot` 的顺序是：`emulated-soft-reboot` 阶段 → `stop` → `post-fs-data` 阶段 → `start` → `services` 阶段。
-它只重启 Android 服务，不重启 ADSP。音频 HAL 重新启动时，ADSP/AGM 仍保留上一次的状态，`agm_memlog_init`/`gsl_init` 返回 `-114`/`-131`，`agmservice` 注册失败（mandatory），HAL abort → init 反复重启 → system_server 卡在 AudioService，表现为开机动画卡死。
+`ksud soft-reboot` 的顺序是 `emulated-soft-reboot` 阶段 → `stop` → `post-fs-data` 阶段 → `start`。音频 HAL（`vendor.audio-hal-aidl`）会在 `start` 时重新拉起；此时 ADSP/AGM 状态没有像冷启动那样完整复位，`gsl_init` 失败（-131），`agmservice` 注册失败，HAL abort，system_server 卡在 AudioService。
 
-冷重启会重新加载 ADSP 固件，所以能恢复；但 root 会掉。
+### 8.3 试过但无效的方案
 
-### 8.3 修复
+- 在 `post-fs-data` 阶段 `echo stop/start > /sys/class/remoteproc/remoteproc1/state`：系统能起、root 保留，但 AGM/PAL 不注册，ALSA 写入 -1，**没有声音**。
+- 等待 10 秒、重启 `adsprpcd`/`audioadsprpcd`、`ssr`/`boot_adsp` 节点、只重启 zygote 并保留 audio HAL：均无效；`start` 仍会拉起音频 HAL，音频无法恢复。
+- 结论：ab36-4k 上软重启无法同时保住 root 和音频。
 
-`kit/modules/adsp-reset-softreboot/`：
+### 8.4 建议
 
-- `emulated-soft-reboot.sh`（stop 之前）：`touch /data/adb/adsp_reset_pending`
-- `post-fs-data.sh`（stop 之后、start 之前）：检测标记 → `echo stop > /sys/class/remoteproc/remoteproc1/state`，`echo start > .../state` → 删除标记
-
-冷启动没有标记，不会执行复位，不影响正常开机。
-
-实测连续两次软重启：
-
-```
-boot=1 anim=stopped
-uid=0(root) context=u:r:ksu:s0
-audiohalservice.qti / audioserver 正常运行
-dumpsys display: modeId 1, renderFrameRate 120.00001
-/data/local/tmp/adsp-reset.log: adsp stop rc=0 state=offline; start rc=0 state=running
-```
-
-### 8.4 与旧 `audiofix` 的关系
-
-旧 `finish.sh` 的 `audiofix` 会把 `agmservice`/`palservice` 改成 `mandatory="false"`，绕过注册失败让系统能起；但音频会降级（无声/麦克风不可用）。新版 `finish.sh` 默认**不执行** `audiofix`，只有显式 `CVE99491_AUDIOFIX=1` 才作为兜底。正常方案是安装 ADSP 复位模块，保留完整音频。
-
-### 8.5 备用恢复
-
-若软重启仍卡 logo 且开关机键失灵：
-
-```bash
-adb reboot
-```
-
-adb 在开机动画阶段仍然可用（vivo 侧 adb server 需以 root 启动；见 README 的 adb 说明）。
+- 需要重启时用冷重启：`adb reboot`；冷启动后音频正常，root 会掉，重新执行 `one.sh`。
+- 不要使用 KernelSU 的「软重启」/`ksud soft-reboot`。
+- 已卡 logo：用 `adb reboot` 冷重启（开关机键可能失灵）。
+- 旧 `audiofix` 只让系统能起，音频会降级，默认关闭。
