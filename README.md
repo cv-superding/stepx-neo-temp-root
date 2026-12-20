@@ -5,8 +5,9 @@
 
 本仓库是一份**踩完坑后的完整复刻包**：把需要的二进制、脚本、适配参数都放好了，按下面步骤复制粘贴即可。小白也能跑通。
 
-> **小白最短路径**：§3 装好 KernelSU-Next APK + adb → §4 依次复制粘贴第 1～5 步（`one.sh` 提权 → `finish.sh` 收尾）→ 结束。
-> **不需要装任何模块、不需要手动改 SELinux、不需要改脚本**：`finish.sh` 会自动打上软重启修复规则。
+> **小白最短路径**
+> - **有电脑**：§3 装好 KernelSU-Next APK + adb → §4 依次复制粘贴第 1～5 步（`one.sh` 提权 → `finish.sh` 收尾）→ 结束。不需要装模块，`finish.sh` 会自动打 SELinux 修复规则。
+> - **没有电脑**：§5 纯手机路线（OneRoot App + KernelSU 模块），全程不用 adb/终端。
 
 ---
 
@@ -230,18 +231,33 @@ adb shell "su -c 'getenforce; service list | grep -E \"agm.IAGM|pal.IPAL\"'"
 
 ---
 
-## 5. 备用路线：用 App 一键提权（可选）
+## 5. 纯手机路线：OneRoot App 一键提权（不用电脑）
 
-如果你不想敲命令，可以用 `kit/StepXOneRoot-v1.9.3.apk`（社区版 v1.9.3）：
+适合没有电脑的小白，全程在手机上点，不需要 adb/终端/电脑。仅支持下面的 ab36-4k 内核。
 
-1. 手机安装 `StepXOneRoot-v1.9.3.apk` 和 `KernelSU-Next-v3.4.2.apk`。
-2. 安装并启动 Shizuku（按 Shizuku 提示，用无线调试启动），在 Shizuku 里授权 OneRoot。
-3. **关键**：把本仓库的 `kit/stepx-adapt-ab36-fixed.json` 传到手机，用 OneRoot 的「导入本地适配数据」导入它（这个文件已把 `ksu_ksud_path` 改成 `/data/adb/ksud_stage`）。
-   - 如果直接点「导入 GitHub 适配数据」，会拉到上游未修复的 profile（`/data/adb/ksud`），**会复现自删失败**。
-4. 在 OneRoot 里选择管理器 `com.rifsxd.ksunext`，点「一键提权」。
-5. 显示 `RESULT=OK` 后，在 adb 或终端执行 `su -c 'sh /data/local/tmp/oneroot/finish.sh'` 收尾。
+### 5.1 准备（都在手机上下载安装）
+
+1. 安装 KernelSU-Next 管理器：仓库里的 `kit/KernelSU-Next-v3.4.2.apk`。
+2. 安装 **Shizuku**（官网 https://shizuku.rikka.app/ 下载），按 App 提示在开发者选项里打开「无线调试」启动 Shizuku。
+3. 安装 OneRoot：仓库里的 `kit/StepXOneRoot-v1.9.3.apk`。
+4. 把适配文件 `kit/stepx-adapt-ab36-fixed.json` 和修复模块 `extras/audio_softboot_fix.zip` 下载到手机存储（在 GitHub 仓库页面点开文件 → Raw/Download；或整包下载仓库 zip 后解压）。
+
+### 5.2 一键提权
+
+1. 打开 Shizuku，确认已启动，并在授权列表里允许 OneRoot。
+2. 打开 OneRoot → 导入**本地**适配数据 → 选 `stepx-adapt-ab36-fixed.json`（**不要**点「导入 GitHub 适配数据」，那是未修复的 `/data/adb/ksud`，会复现自删失败）。
+3. 管理器选 `com.rifsxd.ksunext` → 点「一键提权」→ 等显示 `RESULT=OK`，且 KernelSU-Next 管理器显示「工作中」。
+
+### 5.3 安装修复模块（只用做一次）
+
+1. 打开 KernelSU-Next 管理器 → 模块 → 从本地安装 → 选手机里的 `audio_softboot_fix.zip`。
+2. 装完不用重启、不用打开终端。之后在管理器里点「软重启」时，KernelSU 会加载模块的 `sepolicy.rule` 并执行 `post-fs-data.sh`，自动打上两条 SELinux 修复规则（并解除旧版 `audiofix` 的 bind）。
+3. 以后每次冷启动开机的流程：**先打开 OneRoot 点一次「一键提权」**，再正常使用（软重启随便点）。
+
+为什么纯手机路线要装模块？OneRoot 内置 assets 每次都会把 `/data/local/tmp/oneroot/finish.sh` 覆写回它自带的旧版（没有 SELinux 规则），所以 App 路线由模块在其软重启 stage 自动补规则，不依赖 `finish.sh`，也不需要任何终端命令。
 
 > App 的 `deployKit()` 会先用内置 assets 覆盖 `/data/local/tmp/oneroot/`，再用适配数据覆盖 `profile.json` 和 `ko-syms-*.txt`。所以必须导入修好的 JSON，否则 profile 会被换回旧路径。
+> 电脑路线（§4）不需要装模块：`kit/finish.sh` 在提权后自动打同样的规则。
 
 ---
 
@@ -379,11 +395,14 @@ SHA256 校验和：
 
 ## 11. 可选：Audio Soft-Reboot Fix（软重启 SELinux 规则）模块
 
-`finish.sh` 在每次提权完成后已经自动打规则，**小白不用装本模块**（不装照样有声音、软重启正常）。附带 `extras/audio_softboot_fix.zip` 仅作为手动兜底/可重复使用入口：
+`kit/finish.sh` 在每次提权完成后已经自动打规则，**有电脑路线小白不用装本模块**。
 
-- `sepolicy.rule` / `action.sh`：执行两条 `ksud sepolicy patch`：
+**纯手机路线（§5）需要装一次本模块**（v1.1，`extras/audio_softboot_fix.zip`）：OneRoot 会覆写 `finish.sh` 为旧版，靠模块在管理器软重启时加载 `sepolicy.rule` + 执行 `post-fs-data.sh` 自动补规则。也可以随时点模块 **Action** 手动重打：
+
+- `sepolicy.rule` / `action.sh` / `post-fs-data.sh`：执行两条 `ksud sepolicy patch`：
   - `allow { hal_audio_default } { hal_audio_default } socket *;`
   - `allow { hal_audio_default } { vendor_pd_locater_dbg_prop } file { read getattr open map };`
-- 用法：管理器 → 模块 → 从本地安装 `extras/audio_softboot_fix.zip`；提权后点模块 **Action**（或 `su -c 'sh /data/adb/modules/audio_softboot_fix/action.sh'`）。
+- 另外 `post-fs-data.sh` 会 `umount /vendor/etc/audio/vendor_audio_interfaces.xml`，清掉 OneRoot 旧版 `finish.sh` 的 `audiofix` bind（防止音频降级）。
+- 手动用法：管理器 → 模块 → 从本地安装 `extras/audio_softboot_fix.zip`；提权后点模块 **Action**（或 `su -c 'sh /data/adb/modules/audio_softboot_fix/action.sh'`）。
 - 注意：`ksud sepolicy` 必须用花括号集合语法；早期试过的 `hal_audio_default self:socket` 或 `sepolicy patch <文件路径>` 会返回 0 但静默不生效。
 - 验证：`ksud soft-reboot` 后 `getprop sys.boot_completed` 为 1、`service list | grep -E 'agm.IAGM|pal.IPAL'` 两条都在、`getenforce` 为 `Enforcing`。

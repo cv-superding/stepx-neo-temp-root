@@ -190,7 +190,7 @@ QMI 客户端建 socket 被拒 → `ar_osal_servreg_get_domainlist("avs/audio")`
 
 注意：写成 `allow hal_audio_default self:socket create;` 或 `ksud sepolicy patch /path/file` 会返回 0 但**静默不生效**（`sepolicy check` 才会报 `Failed to parse policy statement`）。
 
-`kit/finish.sh` 的 `if loaded` 段已自动执行这两条 patch；`extras/audio_softboot_fix` 模块（`action.sh` / `sepolicy.rule`）用于手动重打。规则保存在内核 SELinux 内存策略里，**软重启保留，冷启动清空**，所以每次冷启动 `one.sh` 提权后由 `finish.sh` 自动重打一次即可。
+`kit/finish.sh` 的 `if loaded` 段已自动执行这两条 patch；`extras/audio_softboot_fix` 模块（v1.1：`sepolicy.rule` + `post-fs-data.sh` + `action.sh`）用于纯手机 OneRoot 路线：OneRoot APK 每次会用自己的旧版 assets 覆写 `/data/local/tmp/oneroot/finish.sh`，所以 App 路线不能依赖 `finish.sh`，而是在管理器触发软重启时由 KernelSU 的 post-fs-data 阶段加载模块 `sepolicy.rule` 并执行 `post-fs-data.sh`（同时 `umount` 旧版 `audiofix` 的 vendor bind）。已实测该路径可生效。规则保存在内核 SELinux 内存策略里，**软重启保留，冷启动清空**，所以冷启动提权后仍需再打一次（电脑路线 `finish.sh` 自动；手机路线靠模块在软重启 stage 补）。
 
 ### 8.4 实测结果
 
