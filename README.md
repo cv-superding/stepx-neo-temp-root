@@ -5,6 +5,9 @@
 
 本仓库是一份**踩完坑后的完整复刻包**：把需要的二进制、脚本、适配参数都放好了，按下面步骤复制粘贴即可。小白也能跑通。
 
+> **小白最短路径**：§3 装好 KernelSU-Next APK + adb → §4 依次复制粘贴第 1～5 步（`one.sh` 提权 → `finish.sh` 收尾）→ 结束。
+> **不需要装任何模块、不需要手动改 SELinux、不需要改脚本**：`finish.sh` 会自动打上软重启修复规则。
+
 ---
 
 ## 0. 实测环境（对号入座）
@@ -212,6 +215,19 @@ adb shell "su -c 'ls -la /data/adb/ksud /system/bin/su'"
 
 打开 KernelSU-Next App，应该能看到「工作中」。
 
+可选：验证软重启修复已生效（**必须已跑过第 4 步 `finish.sh`**）：
+
+```bash
+adb shell "su -c getenforce"
+# 期望：Enforcing
+adb shell "su -c /data/adb/ksud soft-reboot"
+sleep 8
+adb shell "getprop sys.boot_completed; getprop init.svc.bootanim"
+# 期望：1 / stopped
+adb shell "su -c 'getenforce; service list | grep -E \"agm.IAGM|pal.IPAL\"'"
+# 期望：Enforcing + 两条 agm/pal 服务都在，且声音正常、root 仍在
+```
+
 ---
 
 ## 5. 备用路线：用 App 一键提权（可选）
@@ -318,7 +334,7 @@ SHA256 校验和：
 | `RESULT=NEED_REBOOT` | 本次开机已经点过火。冷重启（`adb reboot`）后再试 |
 | `ksud install` 报 `No such file or directory` | `ksu_ksud_path` 还是 `/data/adb/ksud`。确认 profile 和 `CVE99491_KSU_KSKUD` 都是 `/data/adb/ksud_stage` |
 | `su: not found` / `su -c id` 失败 | 模块可能已加载但 su_compat 未开，或没执行 `finish.sh`。执行 `su -c 'sh /data/local/tmp/oneroot/finish.sh'`，或检查 `/system/bin/su` |
-| 卡在开机动画且无声（未打规则就软重启） | SELinux 拒绝了 `hal_audio_default` 的 QMI socket；先 `adb shell "su -c '/data/adb/ksu/bin/ksud sepolicy patch \"allow { hal_audio_default } { hal_audio_default } socket *;\"'"` 等两条规则，再 `killall audiohalservice.qti`；无效则 `adb reboot` 冷重启后重新 `one.sh`（见 §6.3） |
+| 卡在开机动画且无声（未打规则就软重启） | 先重跑一次 `adb shell "su -c 'sh /data/local/tmp/oneroot/finish.sh'"`（自动补两条 SELinux 规则），再 `adb shell "su -c killall audiohalservice.qti"`，等 5 秒看是否恢复；仍无效则 `adb reboot` 冷重启后重新执行 `one.sh`（见 §6.3） |
 | 系统界面每隔约 15 秒重启一次（`system_server` 崩溃循环，屏幕反复亮灭/黑屏） | StepOS 的息屏显示（AOD）频率控制器 bug：`StepOSAodFreqController.applySfRenderRate` 调 SurfaceFlinger 抛 `UnsupportedOperationException`。执行下面的命令关闭 AOD 并让充电时屏幕保持常亮即可停止循环：`settings put secure doze_always_on 0`、`settings put system aod_display_mode 0`、`settings put global stay_on_while_plugged_in 3`、`settings put system screen_off_timeout 2147483647`，再按电源键唤醒屏幕 |
 | 音频修复 `finish.sh` 第二次运行时把 `vai_patched.xml` 截断成 0 字节 | 旧版 `audiofix` 在 bind 后把 `$VAI`（已指向 `$P`）当输入、重定向到 `$P` 导致自截断。更新后的 `finish.sh` 会先保存 `/data/local/tmp/vai_orig.xml` 并从它生成补丁；若已损坏，先 `umount /vendor/etc/audio/vendor_audio_interfaces.xml` 恢复原始文件再重跑 `finish.sh` |
 | `adb devices` 显示 `unauthorized` | 手机上点「允许 USB 调试」；仍不行就 `adb kill-server && adb start-server` 并重新插拔 |
@@ -363,7 +379,7 @@ SHA256 校验和：
 
 ## 11. 可选：Audio Soft-Reboot Fix（软重启 SELinux 规则）模块
 
-`finish.sh` 在每次提权完成后已经自动打规则，**通常不需要手动安装本模块**。附带 `extras/audio_softboot_fix.zip` 仅作为手动兜底/可重复使用入口：
+`finish.sh` 在每次提权完成后已经自动打规则，**小白不用装本模块**（不装照样有声音、软重启正常）。附带 `extras/audio_softboot_fix.zip` 仅作为手动兜底/可重复使用入口：
 
 - `sepolicy.rule` / `action.sh`：执行两条 `ksud sepolicy patch`：
   - `allow { hal_audio_default } { hal_audio_default } socket *;`
