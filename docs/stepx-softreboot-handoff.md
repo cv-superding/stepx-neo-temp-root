@@ -262,3 +262,38 @@ adb logcat -b all -v time > softboot_live.log
 ## 11. 一句话总结
 
 本机软重启失败的直接原因是音频 HAL 初始化 AGM 时 `ar_osal_servreg_get_domainlist("avs/audio")` QMI 查询失败（status 2）→ `gsl_spf_ss_state_init` 失败 → `gsl_init -131` → AGM 注册失败 → 音频卡死/卡开机动画；每次失败伴随 `hal_audio_default` 创建 socket 的 SELinux 拒绝。**下一步先测 `setenforce 0`（或 `ksud sepolicy patch`），这是当前最有希望且成本最低的修复路径。**
+
+---
+
+## 12. 已修复（2026-12-20 11:11 CST，实测通过）
+
+**根因**：SELinux Enforcing 下 `hal_audio_default` 缺少两条 allow，QMI 客户端建 `socket` 被拒 → `qmi_client_notifier_init` 失败 → `ar_osal_servreg_get_domainlist` 立即返回 `SR_RESULT_ERR_QMI=2` → `gsl_init -131` → AGM mandatory 注册失败 → audiohalservice 崩溃循环 → boot_completed 永不置位。
+
+缺失规则（AVC）：
+```
+denied { create getattr } scontext=u:r:hal_audio_default:s0 tcontext=u:r:hal_audio_default:s0 tclass=socket
+denied { read getattr } name="u:object_r:vendor_pd_locater_dbg_prop:s0" scontext=u:r:hal_audio_default:s0 tclass=file
+```
+
+**注意**：`persist.vendor.pd_locater_debug` 不是根因；删除该属性后 Enforcing 软重启仍失败，socket 规则才是关键。该属性已从 persistent storage 删除（原先 `true` 为调试遗留）。
+
+**ksud sepolicy 正确用法**（用法错误时 `patch/apply 文件` 也返回 0 但静默不生效）：
+```sh
+/data/adb/ksu/bin/ksud sepolicy check 'allow { hal_audio_default } { hal_audio_default } socket *;'
+/data/adb/ksu/bin/ksud sepolicy patch 'allow { hal_audio_default } { hal_audio_default } socket *;'
+/data/adb/ksu/bin/ksud sepolicy patch 'allow { hal_audio_default } { vendor_pd_locater_dbg_prop } file { read getattr open map };'
+```
+必须用花括号集合语法，不能写 `hal_audio_default self:socket`。
+
+**持久化**：
+- `/data/local/tmp/oneroot/finish.sh` 在 `if loaded` 段新增两条 sepolicy patch（备份 `finish.sh.bak_pre_sepolicy`，本仓库 `fix/finish.sh`）。
+- 新模块 `/data/adb/modules/audio_softboot_fix/`（`module.prop`、`sepolicy.rule`、`action.sh`），提权后可点模块 Action 手动重打。
+- 备份/副本在 workspace `fix/` 目录。
+
+**验证结果**（本轮实测，`getenforce=Enforcing`）：
+- `ksud soft-reboot` 后 6 秒内 `sys.boot_completed=1`、`init.svc.bootanim=stopped`。
+- `vendor.qti.hardware.agm.IAGM/default`、`vendor.qti.hardware.pal.IPAL/default` 均已注册；audiohalservice.qti 存活；AudioFlinger `AudioOut_D` 输出线程存在。
+- 软重启不换内核，SELinux 内存策略保留，规则只需每次冷启动提权后打一次。
+
+**冷启动后的流程**：每次冷启动 → 跑 `one.sh` 提权（自动调 `finish.sh`，自动打两条规则）→ 之后软重启安全。
+

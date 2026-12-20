@@ -1,0 +1,6 @@
+id=audio_softboot_fix
+name=Audio Soft-Reboot SELinux Fix
+version=v1.0
+versionCode=1
+author=cv-superding
+description=Allow hal_audio_default QMI socket and pd_locater debug property so KernelSU soft-reboot keeps AGM/PAL registered and sound works. finish.sh already applies these rules after one-key root; this module is for manual re-apply via Action.

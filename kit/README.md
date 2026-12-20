@@ -9,7 +9,7 @@
 | `ko-syms-kernelsu.txt` | ab36-4k 内核符号表（271 个符号） | 必须 |
 | `one.sh` | 一键提权脚本：自动从管理器 APK 取 ksud/ko → exp → su 收尾；默认管理器已改为 `com.rifsxd.ksunext` | 必须 |
 | `prepko.sh` | 从 KernelSU-Next APK 解出 `libksud.so` 和内核模块，并生成当前管理器的 profile | 必须 |
-| `finish.sh` | root 成功后的收尾：补装 ksud、补 features、绑定音频 HAL 防软重启卡死 | 必须 |
+| `finish.sh` | root 成功后的收尾：补装 ksud、补 features、打 SELinux 规则修复软重启无声/卡 logo | 必须 |
 | `fix.sh` | 模块已加载但版本不匹配时的修复脚本（一般用不到） | 可选 |
 | `KernelSU-Next-v3.4.2.apk` | KernelSU-Next 管理器 APK，需先装到手机上 | 必须 |
 | `StepXOneRoot-v1.9.3.apk` | 社区版一键提权 App（可选，配合下面的 JSON 使用） | 可选 |

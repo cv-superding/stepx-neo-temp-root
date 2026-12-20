@@ -47,7 +47,7 @@ shell 创建一对 uhid wacom 设备
 
 ## 2. 为什么上次会失败？本仓库修了什么
 
-这是一份“能跑通”的版本，和原始工具包相比有两处**关键修复**，必须用本仓库的文件：
+这是一份“能跑通”的版本，和原始工具包相比有四处**关键修复**，必须用本仓库的文件：
 
 ### 修复 1：`ksu_ksud_path` 改成 `/data/adb/ksud_stage`（最关键）
 
@@ -90,6 +90,19 @@ cp libksud.so /data/adb/ksud_stage
 ### 修复 3：`finish.sh` 日志目录自动创建
 
 原版写死 `/sdcard/Download/DSH-Go/finish.log`，目录不存在时会静默失败。已加上 `mkdir -p` 和回退路径。
+
+### 修复 4：软重启后无声/卡开机动画（SELinux）已修复
+
+真正的失败点是 **SELinux Enforcing** 下的两条 AVC 拒绝，不是 ADSP 未复位：
+
+```
+avc: denied { create getattr } scontext=u:r:hal_audio_default:s0 tcontext=u:r:hal_audio_default:s0 tclass=socket
+avc: denied { read getattr } name="u:object_r:vendor_pd_locater_dbg_prop:s0" scontext=u:r:hal_audio_default:s0 tclass=file
+```
+
+QMI 客户端创建 socket 被拒 → `ar_osal_servreg_get_domainlist("avs/audio")` 立即返回 `SR_RESULT_ERR_QMI=2` → `gsl_init` 失败（-131）→ AGM/pal 注册失败 → `audiohalservice.qti` 崩溃循环 → `boot_completed` 永不置位。
+
+本仓库 `kit/finish.sh` 在提权完成后自动执行两条 `ksud sepolicy patch`（`allow { hal_audio_default } { hal_audio_default } socket *;` 与 `vendor_pd_locater_dbg_prop` 的 file 读权限），规则留在内核策略内存里，之后 `ksud soft-reboot` 正常、root 保留、有声。详见 §6.3 与 §11。
 
 ---
 
@@ -176,13 +189,13 @@ UAPI=5
 
 看到 **`RESULT=OK`** 即成功。
 
-### 第 4 步：收尾（音频 HAL 修复）
+### 第 4 步：收尾（SELinux 软重启修复）
 
 ```bash
 adb shell "su -c 'sh /data/local/tmp/oneroot/finish.sh'"
 ```
 
-这会补装 ksud、设置 feature；软重启不可用，详见 §6.3。
+这会补装 ksud、设置 feature，并自动打上两条 `hal_audio_default` 的 SELinux allow 规则；打完即可安全使用软重启（见 §6.3、§11）。
 
 ### 第 5 步：验证
 
@@ -230,21 +243,19 @@ adb shell "su -c 'ls -la /data/adb/ksud /system/bin/su'"
 - 同一次开机内第二次运行会直接输出 `RESULT=NEED_REBOOT`，不会再次尝试。
 - **点火失败请冷重启手机后再试**，不要在同一次开机内反复运行。
 
-### 6.3 不要用软重启（会卡 logo 且无声）
+### 6.3 软重启（已修复，需先完成提权）
 
-> 注意：以上结论只针对 **StepX Neo 的 QTI 音频 HAL**（`audio_pkt` / `gpr-lite`）。vivo Pad5 等 MTK 机型在临时 root 下软重启实测正常：`boot_id` 不变、KernelSU 仍在、音频 HAL 正常，不要把这个问题泛化到所有临时 root 机型。
+> 修复后实测：`getenforce=Enforcing` 下 `ksud soft-reboot` 约 6 秒后 `sys.boot_completed=1`、`init.svc.bootanim=stopped`、AGM/PAL 已注册、音频正常；`boot_id` 不变（不是内核重启）、root 保留。
 
-StepX 的 QTI 音频 HAL（`audiohalservice.qti`）**无法在框架重启后重新初始化**：
-`ksud soft-reboot` 的 `stop`/`start` 会让音频 HAL 重新启动，但 ADSP/AGM 状态没有真正复位，`gsl_init` 失败（-131），HAL 崩溃循环，系统卡在开机动画；开关机键也可能失灵，只能 `adb reboot` 冷重启。
+**前提**：每次冷启动后必须先用 `one.sh` 提权（`finish.sh` 会自动打两条 SELinux allow 规则，见 §2 修复 4）。规则只保存在内核 SELinux 内存策略里，冷启动会清空，所以未提权前不要软重启。
 
-我试过在 `post-fs-data` 阶段 stop/start ADSP，系统能起来、root 也能保留，但**音频仍然没有声音**（AGM/PAL 注册失败，ALSA 写入 -1）。也试过只重启 zygote、保留 audio HAL，`start` 仍会把音频 HAL 拉起来，结果一样。结论：**ab36-4k 上软重启无法同时保住 root 和音频**。
-
-建议：
-
-- 需要重启时用**冷重启**：`adb reboot`，或关机再开；冷启动后音频正常，但 root 会掉，需要重新执行 `one.sh`。
-- **不要**在 KernelSU 管理器里点「软重启」，不要用 `ksud soft-reboot`。
-- 如果已经卡在开机动画：用 `adb reboot` 冷重启（开关机键可能失灵）。
-- 旧版 `finish.sh` 的 `audiofix` 只是把 agmservice/palservice 改成非 mandatory，让系统能起但音频降级；现在默认关闭，不建议使用。
+- 提权完成后的正常重启可以直接用 KernelSU 管理器里的「软重启」或 `adb shell "su -c /data/adb/ksud soft-reboot"`。
+- 每次冷启动到提权完成之前，音频是正常的（原始策略下 Enforcing 不影响冷启动音频）；此时不要软重启。
+- 如果跳过 `finish.sh` 直接软重启：会卡在开机动画且无声。恢复方法：`adb reboot` 冷重启，或先在故障态执行 `ksud sepolicy patch` 两条规则再 `killall audiohalservice.qti`。
+- 历史结论「ADSP/AGM 状态没复位」「ab36-4k 软重启无法同时保住 root 和音频」已作废；之前排查过的 ADSP stop/start、重载 `audio_pkt_dlkm`、unbind/rebind、重启 `vendor.pd_mapper` 均不是根因。
+- 旧版 `finish.sh` 的 `audiofix`（把 agmservice/palservice 改成非 mandatory）仍默认关闭，会让音频降级，不要用。
+- 之前调试遗留的 `persist.vendor.pd_locater_debug=true` 非根因（删掉后 Enforcing 下仍失败），已删除，保持未设置即可。
+- vivo Pad5 等 MTK 机型在临时 root 下软重启本来就正常，不要泛化。
 
 ### 6.4 电量与温度
 
@@ -268,14 +279,16 @@ kit/
 ├── ko-syms-kernelsu.txt         # ab36-4k 符号表（271 个符号）
 ├── one.sh                       # 一键提权脚本（默认管理器已改 KernelSU-Next）
 ├── prepko.sh                    # 从管理器 APK 解出 ksud 和内核模块
-├── finish.sh                    # root 成功后收尾 + 音频 HAL 修复
+├── finish.sh                    # root 成功后收尾 + 打软重启音频 SELinux 规则
 ├── fix.sh                       # 模块版本不匹配时的修复（一般用不到）
 ├── KernelSU-Next-v3.4.2.apk     # 管理器 APK
 ├── StepXOneRoot-v1.9.3.apk      # 可选：App 一键提权壳
 ├── stepx-adapt-ab36-fixed.json  # 可选：给 App 导入的修好版适配数据
 ├── extras/
-│   └── adblock_hosts/           # 可选：去广告 KernelSU 模块源码
+│   ├── adblock_hosts/           # 可选：去广告 KernelSU 模块源码
+│   └── audio_softboot_fix/      # 可选：软重启 SELinux 修复模块源码（手动重打规则用）
 ├── extras/adblock_hosts.zip     # 可选：去广告模块安装包
+├── extras/audio_softboot_fix.zip # 可选：软重启 SELinux 修复模块安装包
 └── README.md                    # kit 内文件说明
 ```
 
@@ -288,7 +301,7 @@ SHA256 校验和：
 | `ko-syms-kernelsu.txt` | `21171b4cdfe11d5035b2ddd3ff1dcab13082e7b0edb591ab9492d39391138832` |
 | `one.sh` | `214135af5668117e974fff8cebb3c55de667e755a05a561ccbcb046d042ed475` |
 | `prepko.sh` | `f5ad87cb7e6ec0e067ab0e07c0430874afa54ecee856122ea9ec2298a52fe106` |
-| `finish.sh` | `966f1e51f21a3dbf49f52c5a6c1378774e588d42ec7bfb91496a6a6ea016084d` |
+| `finish.sh` | `c81a43acbd103bc73d5e9d964df0687b4a1f553d67efd425b675ddcbfce1accd` |
 | `fix.sh` | `aeb78c78aad3b9febf3328b1df7410438388b59f7dd58a3cd9c4e6074b29df90` |
 | `KernelSU-Next-v3.4.2.apk` | `774a5511f7034a4930e881114e202319cbdc34c5aaaa5c7c6b6d2902364e4c58` |
 | `StepXOneRoot-v1.9.3.apk` | `55e2c1ad747bf7737b26b7c01da64d516765dce52a8835b44fc1647eb9b66e0b` |
@@ -305,7 +318,7 @@ SHA256 校验和：
 | `RESULT=NEED_REBOOT` | 本次开机已经点过火。冷重启（`adb reboot`）后再试 |
 | `ksud install` 报 `No such file or directory` | `ksu_ksud_path` 还是 `/data/adb/ksud`。确认 profile 和 `CVE99491_KSU_KSKUD` 都是 `/data/adb/ksud_stage` |
 | `su: not found` / `su -c id` 失败 | 模块可能已加载但 su_compat 未开，或没执行 `finish.sh`。执行 `su -c 'sh /data/local/tmp/oneroot/finish.sh'`，或检查 `/system/bin/su` |
-| 卡在开机动画（软重启后） | 音频 HAL 无法在框架重启后重新初始化；开关机键可能失灵。用 `adb reboot` 冷重启，之后重新执行 `one.sh` 取回 root（见 §6.3） |
+| 卡在开机动画且无声（未打规则就软重启） | SELinux 拒绝了 `hal_audio_default` 的 QMI socket；先 `adb shell "su -c '/data/adb/ksu/bin/ksud sepolicy patch \"allow { hal_audio_default } { hal_audio_default } socket *;\"'"` 等两条规则，再 `killall audiohalservice.qti`；无效则 `adb reboot` 冷重启后重新 `one.sh`（见 §6.3） |
 | 系统界面每隔约 15 秒重启一次（`system_server` 崩溃循环，屏幕反复亮灭/黑屏） | StepOS 的息屏显示（AOD）频率控制器 bug：`StepOSAodFreqController.applySfRenderRate` 调 SurfaceFlinger 抛 `UnsupportedOperationException`。执行下面的命令关闭 AOD 并让充电时屏幕保持常亮即可停止循环：`settings put secure doze_always_on 0`、`settings put system aod_display_mode 0`、`settings put global stay_on_while_plugged_in 3`、`settings put system screen_off_timeout 2147483647`，再按电源键唤醒屏幕 |
 | 音频修复 `finish.sh` 第二次运行时把 `vai_patched.xml` 截断成 0 字节 | 旧版 `audiofix` 在 bind 后把 `$VAI`（已指向 `$P`）当输入、重定向到 `$P` 导致自截断。更新后的 `finish.sh` 会先保存 `/data/local/tmp/vai_orig.xml` 并从它生成补丁；若已损坏，先 `umount /vendor/etc/audio/vendor_audio_interfaces.xml` 恢复原始文件再重跑 `finish.sh` |
 | `adb devices` 显示 `unauthorized` | 手机上点「允许 USB 调试」；仍不行就 `adb kill-server && adb start-server` 并重新插拔 |
@@ -345,3 +358,16 @@ SHA256 校验和：
 3. 软重启/重启后由 `service.sh` 自动应用；无需重启。
 
 注意：hosts 去广告会拦截部分域名，极少数 App 可能异常；不想要时在 KernelSU 里卸载模块即可，`uninstall.sh` 会清理 bind。
+
+---
+
+## 11. 可选：Audio Soft-Reboot Fix（软重启 SELinux 规则）模块
+
+`finish.sh` 在每次提权完成后已经自动打规则，**通常不需要手动安装本模块**。附带 `extras/audio_softboot_fix.zip` 仅作为手动兜底/可重复使用入口：
+
+- `sepolicy.rule` / `action.sh`：执行两条 `ksud sepolicy patch`：
+  - `allow { hal_audio_default } { hal_audio_default } socket *;`
+  - `allow { hal_audio_default } { vendor_pd_locater_dbg_prop } file { read getattr open map };`
+- 用法：管理器 → 模块 → 从本地安装 `extras/audio_softboot_fix.zip`；提权后点模块 **Action**（或 `su -c 'sh /data/adb/modules/audio_softboot_fix/action.sh'`）。
+- 注意：`ksud sepolicy` 必须用花括号集合语法；早期试过的 `hal_audio_default self:socket` 或 `sepolicy patch <文件路径>` 会返回 0 但静默不生效。
+- 验证：`ksud soft-reboot` 后 `getprop sys.boot_completed` 为 1、`service list | grep -E 'agm.IAGM|pal.IPAL'` 两条都在、`getenforce` 为 `Enforcing`。

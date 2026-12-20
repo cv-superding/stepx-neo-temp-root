@@ -91,6 +91,16 @@ if loaded; then
   for d in kernelsu dshtestx; do
     [ -w "/sys/module/$d/parameters/allow_shell" ] && echo 1 > "/sys/module/$d/parameters/allow_shell" 2>/dev/null
   done
+  # 软重启卡死/无声修复：hal_audio_default 需允许 QMI socket 与 pd_locater 调试属性读取
+  # 规则只存在于内核 SELinux 内存策略里，冷启动后由本脚本在提权完成时重新打上
+  KP=/data/adb/ksu/bin/ksud
+  [ -x "$KP" ] || KP=/data/adb/ksud
+  [ -x "$KP" ] || KP=$KS
+  log "--- audio sepolicy patch ($KP) ---"
+  "$KP" sepolicy patch 'allow { hal_audio_default } { hal_audio_default } socket *;' >> "$L" 2>&1
+  log "sepolicy socket rc=$?"
+  "$KP" sepolicy patch 'allow { hal_audio_default } { vendor_pd_locater_dbg_prop } file { read getattr open map };' >> "$L" 2>&1
+  log "sepolicy prop rc=$?"
   # 模块阶段（post-fs-data / services / boot-completed）不在本工具里跑：
   # Zygisk / 其它模块的装载由用户自己进管理器（软重启或重启）完成。
   log "stages skipped（模块与 Zygisk 交给管理器）"

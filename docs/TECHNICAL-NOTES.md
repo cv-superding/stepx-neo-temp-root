@@ -97,25 +97,13 @@ pub fn install(libadbroot: Option<PathBuf>) -> Result<()> {
 之后 `/data/adb/ksu/bin/su` 和 `/data/adb/ksu/bin/ksud` 都软链到 `/data/adb/ksud_stage`（同一个二进制），功能一致。
 `/data/adb/ksud` 也已存在，`su` 的 su_compat 走 `/system/bin/su` → 内核 hook 重定向到 `/data/adb/ksud`。
 
-## 4. 音频 HAL 软重启卡死
+## 4. 音频 HAL 软重启卡死（历史方案，已被 SELinux 修复取代）
 
-StepX 的 `audiohalservice.qti` 在框架软重启时因 AGM 注册失败（-114）崩溃循环，`system_server` 卡在 `AudioService`，表现为卡开机动画。
+早期误判为 AGM/ADSP 状态未复位，`finish.sh` 曾提供 `audiofix()`：把 `/vendor/etc/audio/vendor_audio_interfaces.xml` 里 `agmservice` / `palservice` 的 `mandatory="true"` 改成 `false` 并 bind 覆盖，让系统能起，但**音频降级/无声**。该函数现默认关闭，不要用。
 
-`finish.sh` 的 `audiofix()`：
+真正根因与修复见 §8（SELinux 缺失 allow 规则，已在 `finish.sh` 自动打补丁）。
 
-- 读 `/vendor/etc/audio/vendor_audio_interfaces.xml`；
-- 把 `agmservice` / `palservice` 的 `mandatory="true"` 改成 `false`；
-- 写到 `/data/local/tmp/vai_patched.xml`，`chcon` 后 `mount --bind` 覆盖原文件（会话内生效，不改分区）。
-
-实测 `mount` 中可见：
-
-```
-/dev/block/dm-65 /vendor/etc/audio/vendor_audio_interfaces.xml ... 0 0
-```
-
-且 PID 1 的 mountinfo 中也能看到 bind，说明系统级可见。
-
-但**仍建议只做冷重启**（`adb reboot` 或关机再开）。已卡死时长按电源键 10 秒强制断电即可恢复。
+已卡死时的恢复：先补打两条 `ksud sepolicy patch` 再 `killall audiohalservice.qti`；无效则 `adb reboot` 冷重启（长按电源键 10 秒强制断电也可）。
 
 ## 5. 符号表与 profile
 
@@ -172,27 +160,48 @@ adb shell "input keyevent KEYCODE_WAKEUP"
 如已被旧版破坏：先 `su -c "umount /vendor/etc/audio/vendor_audio_interfaces.xml"` 恢复原始文件，
 再执行新版 `finish.sh`。
 
-## 8. 软重启不可用（2026-12-20 复测）
+## 8. 软重启无声/卡 logo：根因与修复（2026-12-20 已解决）
 
 ### 8.1 现象
 
-在 KernelSU Next 里点「软重启」（或 `ksud soft-reboot`）后，系统卡在开机 logo，开关机键失灵；只能 `adb reboot` 冷重启恢复。恢复后 root 丢失。
+未打规则时在 KernelSU Next 点「软重启」（`ksud soft-reboot`）：`boot_id` 不变、`uptime` 继续增长、root 仍在，但 `sys.boot_completed=0`、`init.svc.bootanim=running`，卡开机 logo；`audiohalservice.qti` 反复崩溃；`agm`/`pal` 服务不注册。
 
-### 8.2 根因
+### 8.2 根因（SELinux，不是 ADSP/AGM 状态）
 
-`ksud soft-reboot` 的顺序是 `emulated-soft-reboot` 阶段 → `stop` → `post-fs-data` 阶段 → `start`。音频 HAL（`vendor.audio-hal-aidl`）会在 `start` 时重新拉起；此时 ADSP/AGM 状态没有像冷启动那样完整复位，`gsl_init` 失败（-131），`agmservice` 注册失败，HAL abort，system_server 卡在 AudioService。
+Enforcing 下每次 HAL 初始化 QMI 都出现两条拒绝：
 
-### 8.3 试过但无效的方案
+```
+avc: denied { create getattr } for comm="binder:<pid>_2" scontext=u:r:hal_audio_default:s0 tcontext=u:r:hal_audio_default:s0 tclass=socket permissive=0
+avc: denied { read getattr } for name="u:object_r:vendor_pd_locater_dbg_prop:s0" scontext=u:r:hal_audio_default:s0 tcontext=u:object_r:vendor_pd_locater_dbg_prop:s0 tclass=file permissive=0
+```
 
-- 在 `post-fs-data` 阶段 `echo stop/start > /sys/class/remoteproc/remoteproc1/state`：系统能起、root 保留，但 AGM/PAL 不注册，ALSA 写入 -1，**没有声音**。
-- 等待 10 秒、重启 `adsprpcd`/`audioadsprpcd`、`ssr`/`boot_adsp` 节点、只重启 zygote 并保留 audio HAL：均无效；`start` 仍会拉起音频 HAL，音频无法恢复。
-- 结论：ab36-4k 上软重启无法同时保住 root 和音频。
+QMI 客户端建 socket 被拒 → `ar_osal_servreg_get_domainlist("avs/audio")` 立即返回 `SR_RESULT_ERR_QMI=2`（`servreg status(2)`）→ `gsl_init` 失败（-131）→ `agmservice` mandatory 注册失败 → HAL abort → system_server 卡 `AudioService` → `boot_completed` 永不置位。
 
-### 8.4 建议
+验证：同样软重启在 `setenforce 0` 下 6 秒内正常起，`agm`/`pal` 注册成功，音频正常；AVC 显示上述两条 `permissive=1`。`persist.vendor.pd_locater_debug=true` 是调试遗留，不是根因（删除后 Enforcing 下仍失败）。
 
-- 需要重启时用冷重启：`adb reboot`；冷启动后音频正常，root 会掉，重新执行 `one.sh`。
-- 不要使用 KernelSU 的「软重启」/`ksud soft-reboot`。
-- 已卡 logo：用 `adb reboot` 冷重启（开关机键可能失灵）。
-- 旧 `audiofix` 只让系统能起，音频会降级，默认关闭。
+### 8.3 修复
 
-> 补充：本问题只针对 StepX Neo 的 QTI `audio_pkt`/`gpr-lite`。vivo Pad5（MTK）临时 root 软重启实测正常，说明临时 root 本身不导致软重启无声；不要泛化结论。
+在提权完成后用 `ksud sepolicy patch` 打两条规则（**必须花括号集合语法**）：
+
+```sh
+/data/adb/ksu/bin/ksud sepolicy patch 'allow { hal_audio_default } { hal_audio_default } socket *;'
+/data/adb/ksu/bin/ksud sepolicy patch 'allow { hal_audio_default } { vendor_pd_locater_dbg_prop } file { read getattr open map };'
+```
+
+注意：写成 `allow hal_audio_default self:socket create;` 或 `ksud sepolicy patch /path/file` 会返回 0 但**静默不生效**（`sepolicy check` 才会报 `Failed to parse policy statement`）。
+
+`kit/finish.sh` 的 `if loaded` 段已自动执行这两条 patch；`extras/audio_softboot_fix` 模块（`action.sh` / `sepolicy.rule`）用于手动重打。规则保存在内核 SELinux 内存策略里，**软重启保留，冷启动清空**，所以每次冷启动 `one.sh` 提权后由 `finish.sh` 自动重打一次即可。
+
+### 8.4 实测结果
+
+`getenforce=Enforcing` 下 `ksud soft-reboot`：
+
+- 约 6 秒内 `sys.boot_completed=1`、`init.svc.bootanim=stopped`；
+- `vendor.qti.hardware.agm.IAGM/default`、`vendor.qti.hardware.pal.IPAL/default` 均已注册，`audiohalservice.qti` 存活，AudioFlinger `AudioOut_D` 输出线程存在；
+- root 保留（`su -c id` → `u:r:ksu:s0`），`boot_id` 不变（内核未重启）。
+
+### 8.5 已排除的旧方案（均无效，勿重复）
+
+重启 ADSP、重载 `audio_pkt_dlkm`、unbind/rebind `soc:qcom,audio-pkt-core-platform`、重启 `vendor.pd_mapper`、只重启 zygote、`persist.vendor.pd_locater_debug=true`、ADSP reset 模块、`audiofix`（后者只会降级音频）。之前「ADSP/AGM 状态没复位」的结论作废。
+
+> 补充：本问题只针对 StepX Neo 的 QTI 音频路径。vivo Pad5（MTK）临时 root 软重启一直正常，不要泛化。
